@@ -1,0 +1,39 @@
+name: Deploy Task App to Prod
+on:
+  push:
+    tags:
+      - 'v*' # Triggers when you create a release tag like v1.0
+
+jobs:
+  deploy_to_prod:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. Get ODC Bearer Token
+        id: token
+        run: |
+          TOKEN=$(curl -s -X POST "https://eone.outsystems.dev/auth/realms/2d10f32f-1c2b-4c43-aeb5-2077f5814c11/protocol/openid-connect/token" \
+          -d "client_id=${{ secrets.ODC_ID }}&client_secret=${{ secrets.ODC_SECRET }}&grant_type=client_credentials" \
+          | jq -r .access_token)
+          echo "bearer_token=$TOKEN" >> $GITHUB_OUTPUT
+
+      - name: 2. Find Build Key for Latest Revision
+        id: build
+        run: |
+          # Fetch the build key for the latest publish
+          BUILD_KEY=$(curl -s -H "Authorization: Bearer ${{ steps.token.outputs.bearer_token }}" \
+          "https://eone.outsystems.dev/api/builds/v1/build-operations?assetKey=${{ secrets.APP_ID }}&byBuildType=Release" \
+          | jq -r '.[0].key')
+          echo "build_key=$BUILD_KEY" >> $GITHUB_OUTPUT
+
+      - name: 3. Trigger Deployment to Production
+        run: |
+          curl -X POST "https://eone.outsystems.dev/api/deployments/v1/deployment-operations" \
+          -H "Authorization: Bearer ${{ steps.token.outputs.bearer_token }}" \
+          -H "Content-Type: application/json" \
+          -d '{
+            "operation": "Deploy",
+            "environmentKey": "${{ secrets.PROD_ID }}",
+            "assetKey": "${{ secrets.APP_ID }}",
+            "buildKey": "${{ steps.build.outputs.build_key }}",
+            "revision": 1
+          }'
